@@ -36,7 +36,9 @@ public:
 
     // A cache holding at most `capacity` entries. Capacity 0 is legal: such a
     // cache never stores anything (every get() is a miss).
-    explicit LruCache(std::size_t capacity) : capacity_(capacity) {}
+    explicit LruCache(std::size_t capacity) : capacity_(capacity) {
+        table.assign(capacity * 2 + 1, nullptr);
+    }
 
     // Frees every node.
     ~LruCache() { clear(); }
@@ -54,8 +56,17 @@ public:
         // with map_.end(). Do NOT use map_[key] to look up: on a miss it
         // INSERTS the key (with a nullptr node), size() grows, and a later
         // put() crashes far away from the real bug.
-        (void)key;
-        return nullptr;
+        Node* n = find(key);
+
+        if (n == nullptr) {
+            ++stats_.misses;
+            return nullptr;
+        }
+
+        move_to_front(n);
+        ++stats_.hits;
+
+        return &n->value;
     }
 
     // Key present: replaces its value and marks it most recently used (no
@@ -70,8 +81,29 @@ public:
         // heap-use-after-free (ASan may show it as a SEGV inside hashtable
         // code: look for the first stack frame in lru_cache.h).
         // Clue: create nodes with  new Node{key, std::move(value), nullptr, nullptr}.
-        (void)key;
-        (void)value;
+        if (capacity_ == 0) {
+            return;
+        }
+
+        Node* current = find(key);
+
+        if (current != nullptr) {
+            current->value = std::move(value);
+            move_to_front(current);
+            return;
+        }
+
+        while (count >= capacity_) {
+            Node* victim = tail_;
+            unlink(victim);
+            eraseSlot(victim->key);
+            delete victim;
+            ++stats_.evictions;
+        }
+
+        Node* n = new Node{key, std::move(value), nullptr, nullptr};
+        push_front(n);
+        insert(n);
     }
 
     // True if the key is cached. Does NOT change recency or stats.
@@ -80,15 +112,23 @@ public:
         // Clue: this function is const, so map_[key] does not even compile
         // ("discards qualifiers"). Use map_.find(key) != map_.end() or
         // map_.count(key).
-        (void)key;
-        return false;
+        return find(key) != nullptr;
     }
 
     // Removes the key if present (not an eviction). Returns whether it was.
     bool erase(const Key& key) {
         // TODO
-        (void)key;
-        return false;
+
+        Node* n = find(key);
+
+        if (n == nullptr) {
+            return false;
+        }
+
+        unlink(n);
+        eraseSlot(key);
+        delete n;
+        return true;
     }
 
     // Removes every entry. Stats are kept.
@@ -97,9 +137,32 @@ public:
         // Clue: save n->next in a local BEFORE  delete n;  a loop like
         //   for (Node* n = head_; n; n = n->next) delete n;
         // reads n->next from freed memory.
+        auto p {head_};
+
+        while (p) {
+            auto next {p->next};
+            delete p;
+            p = next;
+        }
+
+        for (std::size_t i = 0; i < table.size(); i++) {
+            auto q {table[i]};
+
+            while (q) {
+                auto next {q->next};
+                delete q;
+                q = next;
+            }
+
+            table[i] = nullptr;
+        }
+
+        count = 0;
+        head_ = nullptr;
+        tail_ = nullptr;
     }
 
-    std::size_t size() const noexcept { return map_.size(); }
+    std::size_t size() const noexcept { return count; }
     std::size_t capacity() const noexcept { return capacity_; }
     Stats       stats() const noexcept { return stats_; }
 
@@ -127,9 +190,112 @@ private:
     // n->prev. Unlinking the only node leaves head_ == tail_ == nullptr.
     // Spec Appendix B lists every pointer write.
 
-    std::unordered_map<Key, Node*, Hash> map_;
+    struct Slot {
+        Node* node;
+        Slot* next;
+    };
+
+    std::size_t hash(const Key& key) const {
+        return hashObject(key) % table.size();
+    }
+
+    Node* find(const Key& key) const {
+        auto p {table[hash(key)]};
+
+        while (p) {
+            if (p->node->key == key) {
+                return p->node;
+            }
+
+            p = p->next;
+        }
+
+        return nullptr;
+    }
+
+    void insert(Node* n) {
+        auto i = hash(n->key);
+        table[i] = new Slot{n, table[i]};
+        ++count;
+    }
+
+    bool eraseSlot(const Key& key) {
+        Slot* old = nullptr;
+        auto p {table[hash(key)]};
+
+        while (p) {
+            if (p->node->key == key) {
+                if (old) {
+                    old->next = p->next;
+                } else {
+                    table[hash(key)] = p->next;
+                }
+
+                delete p;
+                --count;
+
+                return true;
+            }
+
+            old = p;
+            p = p->next;
+        }
+
+        return false;
+    }
+
+    void unlink(Node* n) {
+        if (head_ == n && tail_ == n) {
+            head_ = nullptr;
+            tail_ = nullptr;
+            return;
+        }
+
+        if (n->prev) {
+            n->prev->next = n->next;
+        } else {
+            head_ = n->next;
+        }
+
+        if (n->next) {
+            n->next->prev = n->prev;
+        } else {
+            tail_ = n->prev;
+        }
+
+        n->prev = nullptr;
+        n->next = nullptr;
+    }
+
+    void push_front(Node* n) {
+        n->prev = nullptr;
+        n->next = head_;
+
+        if (head_) {
+            head_->prev = n;
+        } else {
+            tail_ = n;
+        }
+        
+        head_ = n;
+    }
+
+    void move_to_front(Node* n) {
+        if (n == head_) {
+            return;
+        }
+
+        unlink(n);
+        push_front(n);
+
+    }
+
+    std::vector<Slot*> table;
+    std::size_t count = 0;
+    Hash hashObject;
     Node*       head_ = nullptr;
     Node*       tail_ = nullptr;
     std::size_t capacity_;
     Stats       stats_;
+
 };
