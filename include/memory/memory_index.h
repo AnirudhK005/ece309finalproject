@@ -83,4 +83,11 @@ private:
 
     Node*       root_ = nullptr;
     std::size_t count_ = 0;
+    
+    static void inorder(const Node* n, const std::function<void(const MemoryRecord&)>& fn);
+    static void destruct(Node* n);
+    static std::size_t height(const Node* n);
+    bool case1(Node* parent, Node* node);
+    bool case2(Node* parent, Node* node);
+    void case3(Node* parent, Node* node);
 };
