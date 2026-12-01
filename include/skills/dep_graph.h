@@ -17,6 +17,8 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <unordered_set>
+
 
 class DepGraph {
 public:
@@ -78,4 +80,7 @@ private:
     //            std::vector<std::string>& path, std::vector<std::string>* out,
     //            std::string* error) const;
     // (or write it as a free function in an anonymous namespace in the .cpp).
+
+    bool dfs(const std::string& node, std::unordered_set<std::string>& visited, std::unordered_set<std::string>& done, std::vector<std::string>& path, std::vector<std::string>* out, std::string* error) const;
+
 };
