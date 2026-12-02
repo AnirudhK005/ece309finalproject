@@ -3,42 +3,135 @@
 #include "skills/skill_index.h"
 #include "util/min_heap.h"
 #include "util/text.h"
+#include <utility>
+
+namespace {
+
+struct Hit {
+    std::size_t score;
+    std::size_t id;
+};
+
+struct Behind {
+
+    bool operator()(const std::pair<std::size_t, std::size_t>& a, const std::pair<std::size_t, std::size_t>& b) const {
+        if(a.first == b.first){
+            return a.second > b.second;
+        } else {
+            return a.first < b.first;
+        }
+    }
+};
+
+}
 
 void SkillIndex::add(std::size_t doc_id, std::string_view text) {
-    // TODO
-    // Clue: use unique_tokens(text), not tokenize(text): a word that appears
-    // twice in one document must post its doc_id only once.
-    (void)doc_id;
-    (void)text;
+
+    std::vector<std::string> terms = unique_tokens(text);
+    if(terms.empty()){
+        return;
+    }
+
+    std::size_t at = 0;
+    while(at < terms.size()){
+
+        auto postingSlot = postings_.find(terms[at]);
+        if(postingSlot == postings_.end()){
+            postings_.insert({terms[at], std::vector<std::size_t>()});
+            postingSlot = postings_.find(terms[at]);
+        }
+
+        postingSlot->second.push_back(doc_id);
+        at++;
+    }
 }
 
 const std::vector<std::size_t>* SkillIndex::postings(std::string_view word) const {
-    // TODO
-    // Clue: the map's keys are std::string, so find(word) with a
-    // string_view does not compile in C++17: use find(std::string(word)).
-    // Return the address of the vector inside the map (&it->second).
-    (void)word;
-    return nullptr;
+
+    if(word.empty()){
+        return nullptr;
+    } else {
+        auto wordEntry = postings_.find(std::string(word));
+        if(wordEntry == postings_.end()){
+            return nullptr;
+        }
+
+        return &wordEntry->second;
+    }
 }
 
 std::size_t SkillIndex::word_count() const noexcept {
-    // TODO
-    return 0;
+    return postings_.size();
 }
 
 std::vector<std::size_t> SkillIndex::search(std::string_view query, std::size_t k) const {
-    // TODO: score documents using only the posting lists of the query's
-    // words, then rank with top_k().
-    // Clues:
-    //  * Count with  std::unordered_map<std::size_t, std::size_t> score;
-    //    walking the posting list of each word of unique_tokens(query)
-    //    (a repeated query word counts once).
-    //  * Put (score, doc_id) pairs in a vector and call top_k with a
-    //    comparator meaning "a is WORSE than b": lower score is worse; with
-    //    equal scores the LARGER doc_id is worse.
-    //  * Don't copy the lambda in skill_index_linear.cpp: that one is a
-    //    std::sort order ("a comes first"), the opposite direction.
-    (void)query;
-    (void)k;
-    return {};
+    
+    std::vector<std::size_t> result;
+    std::vector<std::string> terms = unique_tokens(query);
+    if(terms.empty() || k == 0){
+        return result;
+    }
+
+    std::unordered_map<std::size_t, std::size_t> docScores;
+    std::size_t t = 0;
+    while(t < terms.size()){
+
+        auto termEntry = postings_.find(terms[t]);
+        t++;
+        if(termEntry == postings_.end()){
+            continue;
+        }
+
+        const std::vector<std::size_t>& docList = termEntry->second;
+        for(std::size_t p = 0; p < docList.size(); p++){
+
+            auto scoreEntry = docScores.find(docList[p]);
+            if(scoreEntry == docScores.end()){
+                docScores.insert({docList[p], 1});
+            } else {
+                scoreEntry->second = scoreEntry->second + 1;
+            }
+
+        }
+
+    }
+
+    if(docScores.empty()){
+        return result;
+    }
+
+    std::vector<Hit> hits;
+    auto scoreIt = docScores.begin();
+
+    while(scoreIt != docScores.end()){
+        Hit entry;
+        entry.score = scoreIt->second;
+        entry.id = scoreIt->first;
+        hits.push_back(entry);
+        ++scoreIt;
+
+    }
+
+    std::vector<std::pair<std::size_t, std::size_t>> scoredDocs;
+    std::size_t h = 0;
+    while(h < hits.size()){
+        scoredDocs.push_back({hits[h].score, hits[h].id});
+        h++;
+    }
+
+    std::vector<std::pair<std::size_t, std::size_t>> topDocs = top_k(scoredDocs, k, Behind());
+
+    std::size_t i = 0;
+    while(i < topDocs.size()){
+        result.push_back(topDocs[i].second);
+        i++;
+    }
+
+
+    while(result.size() > k){
+        result.pop_back();
+    }
+
+    return result;
+
 }
