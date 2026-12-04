@@ -298,7 +298,12 @@ TEST(emptythrowsTopK) {
     std::size_t sizes[] = {2, 15, 64, 1500, 2600};
 
     for(std::size_t k : sizes){
-        std::size_t take = k < descending.size() ? k : descending.size();
+        std::size_t take = descending.size();
+        
+        if(k < take){
+            take = k;
+        }
+
         std::vector<int> expected(descending.begin(), descending.begin() + static_cast<std::ptrdiff_t>(take));
         CHECK_EQ(top_k(data, k), expected);
 
